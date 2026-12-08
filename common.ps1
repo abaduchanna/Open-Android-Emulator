@@ -1,8 +1,8 @@
-$Root   = Join-Path $env:LOCALAPPDATA 'PlayEmu'
+$Root   = Join-Path $env:LOCALAPPDATA 'OpenAndroidEmulator'
 $Sdk    = Join-Path $Root 'sdk'
 $AvdDir = Join-Path $Root 'avd'
 $AvdName = 'PlayPhone'
-$Image  = 'system-images;android-34;google_apis_playstore;x86_64'
+$Image  = 'system-images;android-35;google_apis_playstore;x86_64'
 $env:ANDROID_SDK_ROOT = $Sdk
 $env:ANDROID_HOME     = $Sdk
 $env:ANDROID_AVD_HOME = $AvdDir

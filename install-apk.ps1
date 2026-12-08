@@ -10,7 +10,7 @@ foreach ($f in $Files) {
     switch -Regex ($f) {
         '\.apk$' { & $Adb install -r $f }
         '\.(apks|xapk|apkm)$' {
-            $d = Join-Path $env:TEMP ('playemu_' + [guid]::NewGuid().ToString('N'))
+            $d = Join-Path $env:TEMP ('oae_' + [guid]::NewGuid().ToString('N'))
             Copy-Item $f "$d.zip"; Expand-Archive "$d.zip" $d
             $apks = Get-ChildItem $d -Filter *.apk -Recurse | ForEach-Object FullName
             & $Adb install-multiple -r @apks

@@ -1,16 +1,20 @@
-# PlayEmu
+# Open Android Emulator
 
-Free Android emulator for Windows **with Google Play Store**, built on Google's official, signed Android Emulator. No third-party emulator binaries, so endpoint security (SentinelOne etc.) has nothing unusual to flag. Install your own APKs and test them.
+Free, open-source Android emulator for Windows **with Google Play Store**. A MuMu Player alternative built on Google's official, signed Android Emulator: Android 15 (API 35), latest Pixel profile, one-click setup, install your own APKs and test them.
+
+No third-party emulator binaries, so endpoint security (SentinelOne etc.) has nothing unusual to flag.
+
+**Download:** `OpenAndroidEmulator.exe` from the [latest release](../../releases/latest) · **Site:** https://abaduchanna.github.io/Open-Android-Emulator/
 
 ## Use
 
-1. `Setup.bat` (once, ~2 GB download). Needs Java 17 (`winget install Microsoft.OpenJDK.17`).
-2. `Start-Emulator.bat`. First boot takes a minute. Sign in to Google Play from the emulator.
-3. Install your own apps:
-   - drag an `.apk` onto `Install-APK.bat` (also `.apks`, `.xapk`, `.apkm`), or
-   - drag the APK straight onto the emulator window.
+1. Run `OpenAndroidEmulator.exe` → **1. Setup** (once, ~2 GB download). Needs Java 17: `winget install Microsoft.OpenJDK.17`.
+2. **2. Start emulator**. First boot takes a minute. Sign in to Google Play inside the emulator.
+3. Install your own apps: drop `.apk` / `.apks` / `.xapk` / `.apkm` onto the window, use **3. Install APK...**, or drag the APK onto the emulator itself.
 
-Everything lives in `%LOCALAPPDATA%\PlayEmu` (SDK, AVD, ~10 GB). Delete that folder to uninstall.
+No exe? Use `Setup.bat`, `Start-Emulator.bat`, `Install-APK.bat` (drag APKs onto it).
+
+Everything lives in `%LOCALAPPDATA%\OpenAndroidEmulator` (SDK + AVD, ~10 GB). Delete that folder to uninstall.
 
 ## Virtualization
 
@@ -21,8 +25,12 @@ The emulator needs hardware acceleration. If setup reports it is off:
 
 ## Details
 
-Android 14 (API 34) `google_apis_playstore` x86_64 image, Pixel 6 profile, 4 GB RAM, 8 GB data. Edit `common.ps1` / `setup.ps1` to change.
+Android 15 `google_apis_playstore` x86_64 image, latest Pixel profile available (Pixel 10, 9, then 8), 4 GB RAM, 8 GB data. Change in `common.ps1` / `setup.ps1`.
 
 Play Store images are Google-certified, so Play Protect and most apps work. Apps that block emulators (banking, some games) may still refuse to run.
+
+## Build the exe
+
+`pip install PySide6 pyinstaller`, then `pyinstaller --onefile --windowed -n OpenAndroidEmulator --add-data "common.ps1;." --add-data "setup.ps1;." --add-data "start.ps1;." --add-data "install-apk.ps1;." launcher.py`. CI builds it on every `v*` tag.
 
 License: MIT

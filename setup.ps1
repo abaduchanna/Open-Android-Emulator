@@ -1,5 +1,6 @@
 # One-time setup: official Google Android SDK + Emulator + Play Store image + AVD. No admin needed (except virtualization, see README).
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
 if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
@@ -10,7 +11,7 @@ New-Item -ItemType Directory -Force $Sdk, $AvdDir | Out-Null
 if (-not (Test-Path $SdkMgr)) {
     Write-Host 'Downloading Android command-line tools...'
     $zip = Join-Path $env:TEMP 'cmdline-tools.zip'
-    Invoke-WebRequest 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' -OutFile $zip
+    Invoke-WebRequest 'https://dl.google.com/android/repository/commandlinetools-win-13114758_latest.zip' -OutFile $zip
     $tmp = Join-Path $env:TEMP 'cmdline-tools-x'
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Expand-Archive $zip $tmp
@@ -25,7 +26,11 @@ Write-Host 'Accepting licenses and installing emulator + Play Store image (~2 GB
 if ($LASTEXITCODE) { throw 'sdkmanager failed' }
 
 Write-Host "Creating AVD '$AvdName'..."
-'no' | & $AvdMgr create avd -n $AvdName -k $Image -d pixel_6 --force
+$known = & $AvdMgr list device -c
+$dev = 'pixel_10','pixel_9','pixel_8' | Where-Object { $known -contains $_ } | Select-Object -First 1
+if (-not $dev) { $dev = 'pixel_8' }
+Write-Host "Device profile: $dev"
+'no' | & $AvdMgr create avd -n $AvdName -k $Image -d $dev --force
 if ($LASTEXITCODE) { throw 'avdmanager failed' }
 
 $cfg = Join-Path $AvdDir "$AvdName.avd\config.ini"

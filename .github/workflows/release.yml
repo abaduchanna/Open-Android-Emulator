@@ -1,0 +1,17 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install PySide6 pyinstaller
+      - run: pyinstaller --onefile --windowed -n OpenAndroidEmulator --add-data "common.ps1;." --add-data "setup.ps1;." --add-data "start.ps1;." --add-data "install-apk.ps1;." launcher.py
+      - run: gh release create ${{ github.ref_name }} dist/OpenAndroidEmulator.exe --title "Open Android Emulator ${{ github.ref_name }}" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

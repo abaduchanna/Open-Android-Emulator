@@ -17,7 +17,9 @@ No third-party emulator binaries, so endpoint security (SentinelOne etc.) has no
 - **Multi-instance manager**: create, clone, delete and run several emulators side by side.
 - **Per-emulator settings**: memory, CPU cores, screen size/DPI presets, GPU mode.
 - **Controls panel**: Home / Back / Recents, volume, rotate, screenshot, send files to the emulator.
-- **Crash-proof start**: RAM is capped to what Windows can spare, and the launcher retries with the software GPU if the host GPU fails.
+- **PC camera**: the front camera uses your webcam by default; pick the front/back camera per emulator in Settings.
+- **Fingerprint via Windows Hello**: the **Fingerprint** button asks Windows Hello (your PC's fingerprint reader) first, and only then sends a touch to the emulator's virtual fingerprint. The Android side needs a one-time setup: set a screen lock, then Settings > Security > Fingerprint, and press the button for each enrollment touch. Your real fingerprint never leaves Windows; Android only gets "touch 1".
+- **Crash-proof start**: RAM is capped to what Windows can spare for that start only (your saved setting is not changed), and the launcher retries with the software GPU if the host GPU fails.
 - **System health**: free RAM and disk, acceleration check, logs folder.
 
 Not included: root, and game key-mapping (planned).

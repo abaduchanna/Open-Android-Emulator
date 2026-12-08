@@ -1,4 +1,4 @@
-import ctypes, os, re, shutil, subprocess, sys, tempfile, threading, time, zipfile
+import base64, ctypes, os, re, shutil, subprocess, sys, tempfile, threading, time, zipfile
 from datetime import datetime
 from pathlib import Path
 from PySide6.QtCore import Qt, QObject, QTimer, Signal
@@ -85,6 +85,32 @@ def instances():
     return sorted(p.stem for p in AVD.glob('*.ini'))
 
 
+def webcams():
+    """PC cameras the emulator can use: [(webcamN, 'HP HD Camera'), ...]"""
+    try:
+        out = run([EMU, '-webcam-list'], 20).stdout.decode(errors='replace')
+    except Exception:
+        return []
+    return [(m.group(2), m.group(1)) for m in re.finditer(r"Camera '([^']+)' can be specified by label as '(webcam\d+)'", out)]
+
+
+HELLO = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null=[Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]
+$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
+$t=$m.MakeGenericMethod([Windows.Security.Credentials.UI.UserConsentVerificationResult]).Invoke($null,@([Windows.Security.Credentials.UI.UserConsentVerifier]::RequestVerificationAsync('Open Android Emulator: confirm with your fingerprint')))
+$t.Wait(); [string]$t.Result
+"""
+
+
+def windows_hello():
+    """Windows Hello prompt (uses the PC fingerprint reader). Returns 'Verified' or the failure reason."""
+    enc = base64.b64encode(HELLO.encode('utf-16le')).decode()
+    r = run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand', enc], 120)
+    lines = r.stdout.decode(errors='replace').strip().splitlines()
+    return lines[-1] if lines else 'NoResponse'
+
+
 def cfg_path(n):
     return AVD / f'{n}.avd' / 'config.ini'
 
@@ -146,9 +172,11 @@ def start_instance(name, state):
     ram = int(cfg.get('hw.ramSize', '4096'))
     tot, avail = mem_mb()
     safe = min(ram, 8192, tot // 2, max(2048, avail - 1024))   # never starve Windows: qemu aborts when it can't get memory
-    if safe != ram:
-        write_cfg(name, {'hw.ramSize': safe})
-        bus.log.emit(f'[{name}] RAM {ram} MB -> {safe} MB (only {mem_mb()[1]} MB free)')
+    if safe != ram:   # this launch only: the saved setting stays as the user chose it
+        bus.log.emit(f'[{name}] RAM {ram} MB -> {safe} MB for this start (only {avail} MB free)')
+    if not cfg.get('oae.camera_set'):   # first start: use the PC webcam as the front camera if there is one
+        cams = webcams()
+        write_cfg(name, {'oae.camera_set': 1, **({'hw.camera.front': cams[0][0]} if cams else {})})
     used = {int(s.split('-')[1]) for s, _ in state.values()} | {p for n, p in ports.items() if n in procs and procs[n].poll() is None}
     port = 5554
     while port in used:
@@ -161,7 +189,7 @@ def start_instance(name, state):
     def launch(m):
         f = open(LOGS / f'{name}.log', 'wb')
         return subprocess.Popen([str(EMU), '-avd', name, '-port', str(port), '-gpu', m, '-netdelay', 'none',
-                                 '-netspeed', 'full', '-no-boot-anim'], env=ENV, stdout=f, stderr=f, creationflags=NOWIN)
+                                 '-netspeed', 'full', '-no-boot-anim', '-memory', str(safe)], env=ENV, stdout=f, stderr=f, creationflags=NOWIN)
 
     def go():
         bus.log.emit(f'[{name}] starting on port {port}, GPU {mode}')
@@ -272,7 +300,16 @@ class SettingsDlg(QDialog):
             self.gpu.addItem(k, v)
         i = self.gpu.findData(c.get('hw.gpu.mode', 'host'))
         self.gpu.setCurrentIndex(max(0, i))
-        for label, w in (('Memory', self.ram), ('CPU', self.cpu), ('Screen', self.res), ('Graphics', self.gpu)):
+        cams = [('Emulated', 'emulated'), ('Off', 'none')] + [(f'{n} (PC camera)', k) for k, n in webcams()]
+        self.cam = {}
+        for key, label, dflt in (('hw.camera.front', 'Front camera', 'none'), ('hw.camera.back', 'Back camera', 'emulated')):
+            cb = QComboBox()
+            for t, v in cams:
+                cb.addItem(t, v)
+            cb.setCurrentIndex(max(0, cb.findData(c.get(key, dflt))))
+            self.cam[key] = cb
+        for label, w in (('Memory', self.ram), ('CPU', self.cpu), ('Screen', self.res), ('Graphics', self.gpu),
+                         ('Front camera', self.cam['hw.camera.front']), ('Back camera', self.cam['hw.camera.back'])):
             f.addRow(label, w)
         hint = QLabel(f'This PC: {tot // 1024} GB RAM, {avail} MB free now. More than 4 GB on a 16 GB PC risks crashes.\nChanges apply on next start.')
         hint.setObjectName('muted')
@@ -286,7 +323,8 @@ class SettingsDlg(QDialog):
         w, h, d = self.res.currentData()
         write_cfg(self.name, {'hw.ramSize': self.ram.currentData(), 'hw.cpu.ncore': self.cpu.currentData(),
                               'hw.lcd.width': w, 'hw.lcd.height': h, 'hw.lcd.density': d,
-                              'hw.gpu.mode': self.gpu.currentData()})
+                              'hw.gpu.mode': self.gpu.currentData(), 'oae.camera_set': 1,
+                              **{k: cb.currentData() for k, cb in self.cam.items()}})
         self.accept()
 
 
@@ -384,7 +422,8 @@ class Win(QMainWindow):
         g = QGridLayout()
         acts = [('Home', lambda: self.key(3)), ('Back', lambda: self.key(4)), ('Recents', lambda: self.key(187)),
                 ('Vol +', lambda: self.key(24)), ('Vol -', lambda: self.key(25)), ('Rotate', self.rotate),
-                ('Screenshot', self.shot), ('Install APK', self.pick), ('Send file', self.push)]
+                ('Screenshot', self.shot), ('Install APK', self.pick), ('Send file', self.push),
+                ('Fingerprint', self.finger)]
         self.ctl = []
         for i, (txt, fn) in enumerate(acts):
             btn = QPushButton(txt)
@@ -496,6 +535,20 @@ class Win(QMainWindow):
             f = d / f'shot_{datetime.now():%Y%m%d_%H%M%S}.png'
             f.write_bytes(run([ADB, '-s', s, 'exec-out', 'screencap', '-p'], 30).stdout)
             bus.log.emit(f'Screenshot saved: {f}')
+        bg(job)
+
+    def finger(self):
+        """Windows Hello (PC fingerprint reader) gates the emulator's virtual fingerprint."""
+        s = self.target()
+        if not s:
+            return
+        def job():
+            bus.log.emit('Windows Hello: touch your PC fingerprint reader...')
+            r = windows_hello()
+            if r == 'Verified':
+                bus.log.emit('Fingerprint accepted: ' + (adb(s, 'emu', 'finger', 'touch', '1') or 'sent to emulator'))
+            else:
+                bus.log.emit(f'Windows Hello: {r} - nothing sent to the emulator')
         bg(job)
 
     def push(self):

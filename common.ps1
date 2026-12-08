@@ -1,0 +1,12 @@
+$Root   = Join-Path $env:LOCALAPPDATA 'PlayEmu'
+$Sdk    = Join-Path $Root 'sdk'
+$AvdDir = Join-Path $Root 'avd'
+$AvdName = 'PlayPhone'
+$Image  = 'system-images;android-34;google_apis_playstore;x86_64'
+$env:ANDROID_SDK_ROOT = $Sdk
+$env:ANDROID_HOME     = $Sdk
+$env:ANDROID_AVD_HOME = $AvdDir
+$SdkMgr = Join-Path $Sdk 'cmdline-tools\latest\bin\sdkmanager.bat'
+$AvdMgr = Join-Path $Sdk 'cmdline-tools\latest\bin\avdmanager.bat'
+$Emu    = Join-Path $Sdk 'emulator\emulator.exe'
+$Adb    = Join-Path $Sdk 'platform-tools\adb.exe'

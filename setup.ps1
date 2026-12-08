@@ -1,0 +1,43 @@
+# One-time setup: official Google Android SDK + Emulator + Play Store image + AVD. No admin needed (except virtualization, see README).
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\common.ps1"
+
+if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
+    Write-Host 'Java 17 missing. Run: winget install Microsoft.OpenJDK.17  then re-run setup.' -ForegroundColor Red; exit 1
+}
+New-Item -ItemType Directory -Force $Sdk, $AvdDir | Out-Null
+
+if (-not (Test-Path $SdkMgr)) {
+    Write-Host 'Downloading Android command-line tools...'
+    $zip = Join-Path $env:TEMP 'cmdline-tools.zip'
+    Invoke-WebRequest 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' -OutFile $zip
+    $tmp = Join-Path $env:TEMP 'cmdline-tools-x'
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive $zip $tmp
+    New-Item -ItemType Directory -Force "$Sdk\cmdline-tools" | Out-Null
+    Move-Item "$tmp\cmdline-tools" "$Sdk\cmdline-tools\latest"
+    Remove-Item $zip, $tmp -Recurse -Force
+}
+
+Write-Host 'Accepting licenses and installing emulator + Play Store image (~2 GB)...'
+(1..30 | ForEach-Object { 'y' }) | & $SdkMgr --sdk_root=$Sdk --licenses | Out-Null
+& $SdkMgr --sdk_root=$Sdk 'platform-tools' 'emulator' $Image
+if ($LASTEXITCODE) { throw 'sdkmanager failed' }
+
+Write-Host "Creating AVD '$AvdName'..."
+'no' | & $AvdMgr create avd -n $AvdName -k $Image -d pixel_6 --force
+if ($LASTEXITCODE) { throw 'avdmanager failed' }
+
+$cfg = Join-Path $AvdDir "$AvdName.avd\config.ini"
+$set = @{ 'hw.ramSize'='4096'; 'hw.keyboard'='yes'; 'disk.dataPartition.size'='8G'; 'hw.gpu.mode'='auto'; 'PlayStore.enabled'='true'; 'hw.cpu.ncore'='4' }
+$lines = Get-Content $cfg | Where-Object { $k = ($_ -split '=')[0].Trim(); -not $set.ContainsKey($k) }
+$lines + ($set.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) | Set-Content $cfg
+
+Write-Host 'Checking hardware acceleration...'
+& $Emu -accel-check
+if ($LASTEXITCODE) {
+    Write-Host "`nVirtualization is OFF. Enable 'Windows Hypervisor Platform' (admin PowerShell):" -ForegroundColor Yellow
+    Write-Host '  Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All' -ForegroundColor Yellow
+    Write-Host 'Reboot, and make sure Intel VT-x / AMD-V is on in BIOS.' -ForegroundColor Yellow
+}
+Write-Host "`nDone. Run Start-Emulator.bat" -ForegroundColor Green

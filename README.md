@@ -8,9 +8,19 @@ No third-party emulator binaries, so endpoint security (SentinelOne etc.) has no
 
 ## Use
 
-1. Run `OpenAndroidEmulator.exe` → **1. Setup** (once, ~2 GB download). Needs Java 17: `winget install Microsoft.OpenJDK.17`.
-2. **2. Start emulator**. First boot takes a minute. Sign in to Google Play inside the emulator.
-3. Install your own apps: drop `.apk` / `.apks` / `.xapk` / `.apkm` onto the window, use **3. Install APK...**, or drag the APK onto the emulator itself.
+1. Run `OpenAndroidEmulator.exe`. First run shows a **Setup** banner (once, ~2 GB download). Needs Java 17: `winget install Microsoft.OpenJDK.17`.
+2. **Start** an emulator. Boots in under a minute. Sign in to Google Play inside it.
+3. Install your own apps: drop `.apk` / `.apks` / `.xapk` / `.apkm` anywhere on the window.
+
+### Features
+
+- **Multi-instance manager**: create, clone, delete and run several emulators side by side.
+- **Per-emulator settings**: memory, CPU cores, screen size/DPI presets, GPU mode.
+- **Controls panel**: Home / Back / Recents, volume, rotate, screenshot, send files to the emulator.
+- **Crash-proof start**: RAM is capped to what Windows can spare, and the launcher retries with the software GPU if the host GPU fails.
+- **System health**: free RAM and disk, acceleration check, logs folder.
+
+Not included: root, and game key-mapping (planned).
 
 No exe? Use `Setup.bat`, `Start-Emulator.bat`, `Install-APK.bat` (drag APKs onto it).
 

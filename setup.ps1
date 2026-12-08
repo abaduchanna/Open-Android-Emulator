@@ -21,9 +21,9 @@ if (-not (Test-Path $SdkMgr)) {
 }
 
 Write-Host 'Accepting licenses and installing emulator + Play Store image (~2 GB)...'
-(1..30 | ForEach-Object { 'y' }) | & $SdkMgr --sdk_root=$Sdk --licenses | Out-Null
+(1..60 | ForEach-Object { 'y' }) | & $SdkMgr --sdk_root=$Sdk --licenses | Out-Null
 & $SdkMgr --sdk_root=$Sdk 'platform-tools' 'emulator' $Image
-if ($LASTEXITCODE) { throw 'sdkmanager failed' }
+if ($LASTEXITCODE -or -not (Test-Path (Join-Path $Sdk ($Image -replace ';', [IO.Path]::DirectorySeparatorChar)))) { throw 'sdkmanager failed (licenses not accepted or download error)' }
 
 Write-Host "Creating AVD '$AvdName'..."
 $known = & $AvdMgr list device -c

@@ -25,12 +25,12 @@ The emulator needs hardware acceleration. If setup reports it is off:
 
 ## Details
 
-Android 15 `google_apis_playstore` x86_64 image, latest Pixel profile available (Pixel 10, 9, then 8), 4 GB RAM, 8 GB data. Change in `common.ps1` / `setup.ps1`.
+Android 15 `google_apis_playstore` x86_64 image, latest Pixel profile available (Pixel 10, 9, then 8), 12 GB RAM, 256 GB data (sparse, grows with use; RAM/storage set in `setup.ps1`). Change in `common.ps1` / `setup.ps1`.
 
 Play Store images are Google-certified, so Play Protect and most apps work. Apps that block emulators (banking, some games) may still refuse to run.
 
 ## Build the exe
 
-`pip install PySide6 pyinstaller`, then `pyinstaller --onefile --windowed -n OpenAndroidEmulator --add-data "common.ps1;." --add-data "setup.ps1;." --add-data "start.ps1;." --add-data "install-apk.ps1;." launcher.py`. CI builds it on every `v*` tag.
+`pip install PySide6 pyinstaller`, then `pyinstaller --onefile --windowed -n OpenAndroidEmulator --icon icon.ico --add-data "icon.png;." --add-data "common.ps1;." --add-data "setup.ps1;." --add-data "start.ps1;." --add-data "install-apk.ps1;." launcher.py`. CI builds it on every `v*` tag.
 
 License: MIT

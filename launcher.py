@@ -1,6 +1,7 @@
 import subprocess, sys
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
                                QPlainTextEdit, QFileDialog, QLabel)
 
@@ -31,6 +32,7 @@ class Win(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Open Android Emulator - Android 15 + Google Play')
+        self.setWindowIcon(QIcon(str(BASE / 'icon.png')))
         self.setAcceptDrops(True)
         self.resize(640, 420)
         self.jobs = []

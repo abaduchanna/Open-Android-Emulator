@@ -34,8 +34,8 @@ Write-Host "Device profile: $dev"
 if ($LASTEXITCODE) { throw 'avdmanager failed' }
 
 $cfg = Join-Path $AvdDir "$AvdName.avd\config.ini"
-# Wanted: 12 GB RAM, 256 GB storage. The emulator allocates the data partition up front, so cap both to what the PC really has.
-$wantRamMB = 12288; $wantDiskGB = 256
+# Wanted: 4 GB RAM (more starves Windows and qemu aborts), 256 GB storage. Cap both to what the PC really has.
+$wantRamMB = 4096; $wantDiskGB = 256
 $hostMB = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
 $ramMB  = [math]::Min($wantRamMB, $hostMB - 4096)
 $freeGB = [int]((Get-PSDrive ($Root.Substring(0,1))).Free / 1GB)
@@ -43,7 +43,7 @@ $diskGB = [math]::Max(8, [math]::Min($wantDiskGB, $freeGB - 8))
 if ($ramMB -lt $wantRamMB -or $diskGB -lt $wantDiskGB) {
     Write-Host "Capped to this PC: RAM ${ramMB} MB (wanted $wantRamMB), storage ${diskGB} GB (wanted $wantDiskGB). Free disk space for more, then re-run setup." -ForegroundColor Yellow
 }
-$set = @{ 'hw.ramSize'="$ramMB"; 'hw.keyboard'='yes'; 'disk.dataPartition.size'="${diskGB}G"; 'hw.gpu.mode'='auto'; 'PlayStore.enabled'='true'; 'hw.cpu.ncore'='4' }
+$set = @{ 'hw.ramSize'="$ramMB"; 'hw.keyboard'='yes'; 'disk.dataPartition.size'="${diskGB}G"; 'hw.gpu.mode'='host'; 'PlayStore.enabled'='true'; 'hw.cpu.ncore'='4' }
 $lines = Get-Content $cfg | Where-Object { $k = ($_ -split '=')[0].Trim(); -not $set.ContainsKey($k) }
 $lines + ($set.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) | Set-Content $cfg
 

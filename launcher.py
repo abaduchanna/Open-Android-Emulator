@@ -1,11 +1,11 @@
-import base64, ctypes, os, re, shutil, subprocess, sys, tempfile, threading, time, zipfile
+import base64, ctypes, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 from datetime import datetime
 from pathlib import Path
 from PySide6.QtCore import Qt, QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
                                QPushButton, QPlainTextEdit, QFileDialog, QLabel, QStackedWidget, QScrollArea,
-                               QProgressBar, QDialog, QFormLayout, QComboBox, QDialogButtonBox, QInputDialog,
+                               QProgressBar, QDialog, QFormLayout, QComboBox, QDialogButtonBox, QCheckBox, QInputDialog,
                                QMessageBox, QMenu, QToolButton)
 
 BASE = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
@@ -15,6 +15,9 @@ EMU = SDK / 'emulator' / 'emulator.exe'
 ADB = SDK / 'platform-tools' / 'adb.exe'
 AVDMGR = SDK / 'cmdline-tools' / 'latest' / 'bin' / 'avdmanager.bat'
 IMAGE = 'system-images;android-35;google_apis_playstore;x86_64'
+BANK_IMAGE = 'system-images;android-35;google_apis;x86_64'   # userdebug image: adb root works (banking mode)
+SDKMGR = SDK / 'cmdline-tools' / 'latest' / 'bin' / 'sdkmanager.bat'
+RP = '/data/local/tmp/resetprop'   # standalone resetprop, taken once from the official Magisk APK
 NOWIN = 0x08000000  # CREATE_NO_WINDOW
 ENV = {**os.environ, 'ANDROID_SDK_ROOT': str(SDK), 'ANDROID_HOME': str(SDK), 'ANDROID_AVD_HOME': str(AVD)}
 
@@ -111,6 +114,129 @@ def windows_hello():
     return lines[-1] if lines else 'NoResponse'
 
 
+# ---- Banking mode: rooted emulator + device-identity spoof so bank/wallet apps open ----
+# Real Pixel 8 Pro (husky) Android 15 March-2025 build; public fingerprint of a shipped device.
+_FP = 'google/husky/husky:15/BP1A.250305.019/13003188:user/release-keys'
+_PARTS = ('system', 'vendor', 'product', 'odm', 'system_ext', 'bootimage')
+
+
+def default_spoof():
+    sn = os.urandom(6).hex().upper()
+    d = {'ro.product.model': 'Pixel 8 Pro', 'ro.product.brand': 'google', 'ro.product.name': 'husky',
+         'ro.product.device': 'husky', 'ro.product.manufacturer': 'Google',
+         'ro.build.fingerprint': _FP, 'ro.build.display.id': 'BP1A.250305.019',
+         'ro.build.version.incremental': '13003188', 'ro.build.version.security_patch': '2025-03-05',
+         'ro.build.type': 'user', 'ro.build.tags': 'release-keys',
+         'ro.debuggable': '0', 'ro.secure': '1',
+         'ro.boot.verifiedbootstate': 'green', 'ro.boot.vbmeta.device_state': 'locked',
+         'ro.boot.flash.locked': '1', 'ro.serialno': sn, 'ro.boot.serialno': sn,
+         'ro.boot.qemu': '0', 'ro.kernel.qemu': '0'}
+    for p in _PARTS:
+        for k, v in (('model', 'Pixel 8 Pro'), ('brand', 'google'), ('name', 'husky'),
+                     ('device', 'husky'), ('manufacturer', 'Google')):
+            d[f'ro.product.{p}.{k}'] = v
+        d[f'ro.{p}.build.fingerprint'] = _FP
+    return d
+
+
+def banking_on(n):
+    return read_cfg(n).get('oae.banking') == '1'
+
+
+def spoof_file(n):
+    return AVD / f'{n}.avd' / 'oae_spoof.json'
+
+
+def spoof_of(n):
+    d = default_spoof()
+    try:
+        d.update(json.loads(spoof_file(n).read_text()))
+    except Exception:
+        pass
+    return d
+
+
+def ensure_resetprop(serial, log):
+    """Push the standalone resetprop binary (extracted once from the official Magisk APK)."""
+    if 'yes' in adb(serial, 'shell', f'[ -f {RP} ] && echo yes'):
+        return True
+    apk = ROOT / 'magisk' / 'magisk.apk'
+    if not apk.exists():
+        log('Banking mode: downloading the official Magisk APK once (for the resetprop tool)...')
+        with urllib.request.urlopen('https://api.github.com/repos/topjohnwu/Magisk/releases/latest', timeout=60) as r:
+            assets = json.loads(r.read().decode()).get('assets', [])
+        url = next((a['browser_download_url'] for a in assets if a['name'].lower().endswith('.apk')), None)
+        if not url:
+            log('Banking mode: Magisk release not found - spoof aborted')
+            return False
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(url, apk)
+    so = ROOT / 'magisk' / 'libmagisk64.so'
+    if not so.exists():
+        with zipfile.ZipFile(apk) as z:
+            z.extract('lib/x86_64/libmagisk64.so', str(ROOT / 'magisk'))
+        (ROOT / 'magisk' / 'lib' / 'x86_64' / 'libmagisk64.so').replace(so)
+    adb(serial, 'push', str(so), RP, timeout=180)
+    adb(serial, 'shell', 'chmod', '700', RP)
+    return True
+
+
+def apply_spoof(serial, n, log):
+    log(f'[{n}] banking mode: root + device spoof ...')
+    adb(serial, 'root', timeout=60)
+    time.sleep(1)
+    adb(serial, 'wait-for-device', timeout=60)
+    if 'uid=0' not in adb(serial, 'shell', 'id'):
+        log(f'[{n}] root not possible on this image - banking spoof skipped. Create a new emulator with '
+            '"Banking apps" checked (it uses the rootable Google APIs image instead of the Play Store one).')
+        return False
+    if not ensure_resetprop(serial, log):
+        return False
+    for k, v in spoof_of(n).items():
+        adb(serial, 'shell', RP, k, v)
+    adb(serial, 'shell', 'setenforce', '1')
+    log(f'[{n}] device identity: Pixel 8 Pro, build BP1A.250305.019, SELinux enforcing, qemu markers hidden')
+    return True
+
+
+def persist_spoof(serial, n, log):
+    """Make the spoof survive reboots by writing it into build.prop (needs -writable-system)."""
+    v = read_cfg(n).get('oae.verity')
+    if v == '1':
+        return True
+    if v != 'pending':
+        adb(serial, 'root', timeout=60)
+        out = adb(serial, 'disable-verity', timeout=120).strip()
+        log(f'[{n}] disable-verity: {out or "done"}')
+        write_cfg(n, {'oae.verity': 'pending'})
+        log(f'[{n}] rebooting once to make the spoof permanent ...')
+        adb(serial, 'reboot')
+        return False
+    adb(serial, 'root', timeout=60)
+    time.sleep(1)
+    adb(serial, 'wait-for-device', timeout=120)
+    out = adb(serial, 'remount', timeout=300)
+    log(f'[{n}] remount: {(out.splitlines() or ["done"])[-1]}')
+    props = spoof_of(n)
+    for part in ('/system', '/vendor'):
+        for k, val in props.items():
+            rk = re.escape(k)
+            adb(serial, 'shell', f"sed -i '/^{rk}=/d' {part}/build.prop 2>/dev/null; echo '{k}={val}' >> {part}/build.prop", timeout=120)
+    write_cfg(n, {'oae.verity': '1'})
+    log(f'[{n}] spoof written to build.prop - it survives reboots now')
+    return True
+
+
+def banking_reapply(serial, n):
+    def log(m):
+        bus.log.emit(m)
+    try:
+        if apply_spoof(serial, n, log):
+            persist_spoof(serial, n, log)
+    except Exception as e:
+        log(f'[{n}] banking mode error: {e}')
+
+
 def cfg_path(n):
     return AVD / f'{n}.avd' / 'config.ini'
 
@@ -148,7 +274,7 @@ procs, ports = {}, {}
 
 
 def poll_loop():
-    names = {}
+    names, prev = {}, {}
     while True:
         st = {}
         try:
@@ -161,6 +287,10 @@ def poll_loop():
                     st[names[s]] = (s, adb(s, 'shell', 'getprop', 'sys.boot_completed') == '1')
         except Exception:
             pass
+        for name, (s, booted) in st.items():
+            if booted and not prev.get(name) and banking_on(name):
+                bg(banking_reapply, s, name)
+        prev = {k: v[1] for k, v in st.items()}
         bus.state.emit(st)
         time.sleep(3)
 
@@ -188,8 +318,11 @@ def start_instance(name, state):
 
     def launch(m):
         f = open(LOGS / f'{name}.log', 'wb')
-        return subprocess.Popen([str(EMU), '-avd', name, '-port', str(port), '-gpu', m, '-netdelay', 'none',
-                                 '-netspeed', 'full', '-no-boot-anim', '-memory', str(safe)], env=ENV, stdout=f, stderr=f, creationflags=NOWIN)
+        args = [str(EMU), '-avd', name, '-port', str(port), '-gpu', m, '-netdelay', 'none',
+                '-netspeed', 'full', '-no-boot-anim', '-memory', str(safe)]
+        if cfg.get('oae.banking') == '1':
+            args.append('-writable-system')   # lets adb remount write the spoof into build.prop
+        return subprocess.Popen(args, env=ENV, stdout=f, stderr=f, creationflags=NOWIN)
 
     def go():
         bus.log.emit(f'[{name}] starting on port {port}, GPU {mode}')
@@ -308,6 +441,10 @@ class SettingsDlg(QDialog):
                 cb.addItem(t, v)
             cb.setCurrentIndex(max(0, cb.findData(c.get(key, dflt))))
             self.cam[key] = cb
+        self.bank = QCheckBox('Banking apps (rooted, hides the emulator from apps)')
+        self.bank.setChecked(c.get('oae.banking') == '1')
+        self.img = str(c.get('image.sysdir.1', ''))
+        f.addRow(self.bank)
         for label, w in (('Memory', self.ram), ('CPU', self.cpu), ('Screen', self.res), ('Graphics', self.gpu),
                          ('Front camera', self.cam['hw.camera.front']), ('Back camera', self.cam['hw.camera.back'])):
             f.addRow(label, w)
@@ -323,8 +460,13 @@ class SettingsDlg(QDialog):
         w, h, d = self.res.currentData()
         write_cfg(self.name, {'hw.ramSize': self.ram.currentData(), 'hw.cpu.ncore': self.cpu.currentData(),
                               'hw.lcd.width': w, 'hw.lcd.height': h, 'hw.lcd.density': d,
-                              'hw.gpu.mode': self.gpu.currentData(), 'oae.camera_set': 1,
+                              'hw.gpu.mode': self.gpu.currentData(), 'oae.banking': int(self.bank.isChecked()),
+                              'oae.camera_set': 1,
                               **{k: cb.currentData() for k, cb in self.cam.items()}})
+        if self.bank.isChecked() and 'playstore' in self.img.lower():
+            QMessageBox.warning(self, 'Banking mode', 'This emulator uses the Google Play image, which cannot be rooted, '
+                                'so the device spoof will not work here. Create a NEW emulator with "Banking apps" checked - '
+                                'that one uses the rootable Google APIs image.')
         self.accept()
 
 
@@ -578,7 +720,17 @@ class Win(QMainWindow):
                 else:
                     bus.log.emit(f'Skipped {f.name}: not an Android package')
                     continue
-                bus.log.emit(adb(s, *args, timeout=900) or 'done')
+                out = (adb(s, *args, timeout=900) or '').strip()
+                if 'NO_MATCHING_ABIS' in out:
+                    bus.log.emit(f'{f.name}: FAILED - {out}\n'
+                                 'This APK is ARM-only (most banking apps are). This emulator runs x86_64 Android, so ARM apps cannot run here. '
+                                 "Use the app's x86_64 build if one exists; otherwise such apps need a real phone or an ARM-based device.")
+                elif 'Success' not in out:
+                    bus.log.emit(f'{f.name}: FAILED - {out or "adb returned nothing"}\n'
+                                 'If the app installs but refuses to OPEN, create a new emulator with "Banking apps" checked - '
+                                 'that one hides the emulator from apps like banks.')
+                else:
+                    bus.log.emit(out or 'done')
         bg(job)
 
     def dragEnterEvent(self, e):
@@ -598,14 +750,33 @@ class Win(QMainWindow):
         name, ok = QInputDialog.getText(self, 'New emulator', 'Name (letters, numbers, _):')
         if not (ok and re.fullmatch(r'\w{1,30}', name or '')) or name in instances():
             return
+        bank = QMessageBox.question(
+            self, 'Banking apps?',
+            'Will you run banking, wallet or other apps that refuse to open on emulators?\n\n'
+            'Yes = rooted emulator with the device identity hidden from apps (Google APIs image; one-time ~1 GB download if not installed yet).\n'
+            'No = normal emulator with Google Play.') == QMessageBox.Yes
+        img = BANK_IMAGE if bank else IMAGE
         def job():
+            if bank and not (SDK / 'system-images' / 'android-35' / 'google_apis' / 'x86_64').exists():
+                bus.log.emit(f'Downloading the banking image ({img}, about 1 GB) ...')
+                subprocess.run(['cmd', '/c', str(SDKMGR), '--sdk_root=' + str(SDK), img],
+                               input=b'y\n' * 8, capture_output=True, env=ENV, creationflags=NOWIN, timeout=3600)
+                if not (SDK / 'system-images' / 'android-35' / 'google_apis' / 'x86_64').exists():
+                    bus.log.emit('Banking image download failed - check your internet, then create the emulator again')
+                    return
+                bus.log.emit('Banking image ready')
             bus.log.emit(f'Creating {name} ...')
-            r = subprocess.run(['cmd', '/c', str(AVDMGR), 'create', 'avd', '-n', name, '-k', IMAGE, '-d', 'pixel_8', '--force'],
+            r = subprocess.run(['cmd', '/c', str(AVDMGR), 'create', 'avd', '-n', name, '-k', img, '-d', 'pixel_8', '--force'],
                                input=b'no\n', capture_output=True, env=ENV, creationflags=NOWIN, timeout=300)
             write_cfg(name, {'hw.ramSize': 4096, 'hw.cpu.ncore': min(4, os.cpu_count() or 4), 'hw.gpu.mode': 'host',
                              'PlayStore.enabled': 'true', 'hw.keyboard': 'yes',
-                             'disk.dataPartition.size': f'{max(6, min(16, free_gb() - 8))}G'})
-            bus.log.emit(f'Created {name}' if r.returncode == 0 else r.stdout.decode(errors='replace'))
+                             'disk.dataPartition.size': f'{max(6, min(16, free_gb() - 8))}G',
+                             **({'oae.banking': 1, 'PlayStore.enabled': 'no'} if bank else {})})
+            if bank and r.returncode == 0:
+                spoof_file(name).write_text(json.dumps(default_spoof(), indent=1))
+                bus.log.emit(f'Created {name} in banking mode - start it once; the device spoof is applied right after boot')
+            else:
+                bus.log.emit(f'Created {name}' if r.returncode == 0 else r.stdout.decode(errors='replace'))
             bus.refresh.emit()
         bg(job)
 

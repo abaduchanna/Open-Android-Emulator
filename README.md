@@ -22,11 +22,26 @@ No third-party emulator binaries, so endpoint security (SentinelOne etc.) has no
 - **Crash-proof start**: RAM is capped to what Windows can spare for that start only (your saved setting is not changed), and the launcher retries with the software GPU if the host GPU fails.
 - **System health**: free RAM and disk, acceleration check, logs folder.
 
-Not included: root, and game key-mapping (planned).
+Included: **Banking mode** (rooted emulator + device-identity spoof for banking apps). Not included: game key-mapping (planned).
 
 No exe? Use `Setup.bat`, `Start-Emulator.bat`, `Install-APK.bat` (drag APKs onto it).
 
 Everything lives in `%LOCALAPPDATA%\OpenAndroidEmulator` (SDK + AVD, ~10 GB). Delete that folder to uninstall.
+
+## Banking apps
+
+Banking and wallet apps usually refuse to open on emulators: they look for root and emulator markers (`sdk_gphone64_x86_64`, `ro.kernel.qemu`, dev-keys, permissive SELinux, unlocked bootloader) or fail device checks. **Banking mode** fixes the emulator-side ones:
+
+1. **+ New emulator**, enter a name, answer **Yes** to "Banking apps?" (one-time ~1 GB download of the Google APIs image).
+2. **Start** it. Right after boot the emulator roots itself and rewrites its device identity: a real Pixel 8 Pro (Android 15, build `BP1A.250305.019`, release-keys), `ro.kernel.qemu` / `ro.boot.qemu` zeroed, random serial number, SELinux enforcing, debuggable off. On the first boot the identity is also written into `build.prop`, so it survives reboots (banking emulators always start with `-writable-system`).
+3. Install the banking APK in that emulator.
+
+Details:
+
+- The spoof identity lives in `avd/<name>.avd/oae_spoof.json` (created per emulator). Edit it to clone another device - for example run `adb shell getprop` on your real phone and copy the matching values into the file.
+- Banking emulators use the `google_apis` image instead of `google_apis_playstore`, because only the former allows `adb root`. There is no Play Store app in it, which banking apps do not need.
+- If you enable the banking checkbox on an existing Play Store emulator it will not work - that image cannot be rooted. Create a new emulator instead.
+- **What it cannot fix**: apps that rely on Play Integrity's certified-device verdict, and ARM-only APKs on this x86_64 image (you get a clear "ARM-only" message when installing those). Those need a real phone or an ARM-based Android device.
 
 ## Virtualization
 

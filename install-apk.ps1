@@ -4,11 +4,20 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 if (-not $Files) { Write-Host 'Drag one or more APK files onto Install-APK.bat'; exit 1 }
 & $Adb start-server | Out-Null
+& $Adb root | Out-Null          # no-op on the Play Store image; needed so banking emulators can tag the install source
+Start-Sleep -Seconds 1
 & $Adb wait-for-device
 foreach ($f in $Files) {
     Write-Host "Installing $f ..."
     switch -Regex ($f) {
-        '\.apk$' { & $Adb install -r $f }
+        '\.apk$' {
+            $remote = '/data/local/tmp/' + (Split-Path $f -Leaf)
+            & $Adb push $f $remote
+            $out = & $Adb shell pm install -r --installer com.android.vending $remote   # tag Google Play as the installer (banking apps check the install source)
+            if ("$out" -notmatch 'Success') { & $Adb install -r $f }                   # plain fallback if the tag was refused
+            & $Adb shell rm -f $remote
+            Write-Host $out
+        }
         '\.(apks|xapk|apkm)$' {
             $d = Join-Path $env:TEMP ('oae_' + [guid]::NewGuid().ToString('N'))
             Copy-Item $f "$d.zip"; Expand-Archive "$d.zip" $d

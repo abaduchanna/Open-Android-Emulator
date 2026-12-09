@@ -30,18 +30,24 @@ Everything lives in `%LOCALAPPDATA%\OpenAndroidEmulator` (SDK + AVD, ~10 GB). De
 
 ## Banking apps
 
-Banking and wallet apps usually refuse to open on emulators: they look for root and emulator markers (`sdk_gphone64_x86_64`, `ro.kernel.qemu`, dev-keys, permissive SELinux, unlocked bootloader) or fail device checks. **Banking mode** fixes the emulator-side ones:
+Banking and wallet apps refuse to open on emulators: they check emulator markers (`sdk_gphone64_x86_64`, `ro.kernel.qemu`, goldfish/ranchu services, dev-keys, permissive SELinux, unlocked bootloader), developer/debug switches, sideloaded installs, mock location and clock drift. **Banking mode** answers all of those on the emulator side. Mashreq's "Action needed" screen (error 165) lists exactly the four checks this mode now covers:
 
 1. **+ New emulator**, enter a name, answer **Yes** to "Banking apps?" (one-time ~1 GB download of the Google APIs image).
-2. **Start** it. Right after boot the emulator roots itself and rewrites its device identity: a real Pixel 8 Pro (Android 15, build `BP1A.250305.019`, release-keys), `ro.kernel.qemu` / `ro.boot.qemu` zeroed, random serial number, SELinux enforcing, debuggable off. On the first boot the identity is also written into `build.prop`, so it survives reboots (banking emulators always start with `-writable-system`).
-3. Install the banking APK in that emulator.
+2. **Start** it. Right after boot — and again on every boot — it roots itself and:
+   - rewrites the device identity to a real Pixel 8 Pro (Android 15, `BP1A.250305.019`, release-keys): model, brand, fingerprint, per-partition props, SOC/board, hardware, build id/flavor/description, serial, bootloader state;
+   - deletes every emulator-marker prop it finds (`qemu` / `goldfish` / `ranchu` / `sdk_gphone` / ...), stops the goldfish helper services and blanks their names from `getprop`;
+   - turns **network time on** (auto time + time zone) and **mock location off** for every installed app;
+   - installs the Google-signed **Play Store** once (one-time ~190 MB download), so APKs installed through this launcher are **tagged as coming from the official store** — banking apps read the install source;
+   - applies a **strict lock**: `Developer options` and `USB debugging` read as OFF for apps, while adb itself stays usable (the init rules that stop adbd are removed from the system image).
+3. Install the banking APK **through this launcher** (drag it onto the window, or `Install-APK.bat`) — the launcher tags Google Play as the installer. Do not install it from a file manager inside the emulator.
 
 Details:
 
-- The spoof identity lives in `avd/<name>.avd/oae_spoof.json` (created per emulator). Edit it to clone another device - for example run `adb shell getprop` on your real phone and copy the matching values into the file.
-- Banking emulators use the `google_apis` image instead of `google_apis_playstore`, because only the former allows `adb root`. There is no Play Store app in it, which banking apps do not need.
-- If you enable the banking checkbox on an existing Play Store emulator it will not work - that image cannot be rooted. Create a new emulator instead.
-- **What it cannot fix**: apps that rely on Play Integrity's certified-device verdict, and ARM-only APKs on this x86_64 image (you get a clear "ARM-only" message when installing those). Those need a real phone or an ARM-based Android device.
+- The spoof identity lives in `avd/<name>.avd/oae_spoof.json` (created per emulator). Edit it to clone another device — run `adb shell getprop` on your real phone and copy the matching values into the file.
+- **Updating from an older build**: uninstall the banking app once, restart the emulator (the new spoof applies right after boot), then install the app again through the launcher so the official-store tag applies.
+- Banking emulators use the `google_apis` image instead of `google_apis_playstore`, because only the former allows `adb root`.
+- If you enable the banking checkbox on an existing Play Store emulator it will not work — that image cannot be rooted. Create a new emulator instead.
+- **What it cannot fix**: apps that require Play Integrity's certified-device verdict, and ARM-only APKs on this x86_64 image (you get a clear "ARM-only" message when installing those). Those need a real phone or an ARM-based Android device.
 
 ## Virtualization
 

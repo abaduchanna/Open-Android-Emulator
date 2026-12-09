@@ -18,6 +18,8 @@ IMAGE = 'system-images;android-35;google_apis_playstore;x86_64'
 BANK_IMAGE = 'system-images;android-35;google_apis;x86_64'   # userdebug image: adb root works (banking mode)
 SDKMGR = SDK / 'cmdline-tools' / 'latest' / 'bin' / 'sdkmanager.bat'
 RP = '/data/local/tmp/resetprop'   # standalone resetprop, taken once from the official Magisk APK
+MTG_URL = ('https://github.com/MindTheGapps/13.0.0-x86_64/releases/download/'
+           'MindTheGapps-13.0.0-x86_64-20231025_201203/MindTheGapps-13.0.0-x86_64-20231025_201203.zip')
 NOWIN = 0x08000000  # CREATE_NO_WINDOW
 ENV = {**os.environ, 'ANDROID_SDK_ROOT': str(SDK), 'ANDROID_HOME': str(SDK), 'ANDROID_AVD_HOME': str(AVD)}
 
@@ -118,6 +120,8 @@ def windows_hello():
 # Real Pixel 8 Pro (husky) Android 15 March-2025 build; public fingerprint of a shipped device.
 _FP = 'google/husky/husky:15/BP1A.250305.019/13003188:user/release-keys'
 _PARTS = ('system', 'vendor', 'product', 'odm', 'system_ext', 'bootimage')
+# prop-NAME fragments that betray an emulator: every getprop hit is deleted at runtime, re-applied every boot
+_HIDERE = re.compile(r'(qemu|goldfish|ranchu|sdk_gphone|generic|emulator|avd_label)', re.I)
 
 
 def default_spoof():
@@ -128,14 +132,24 @@ def default_spoof():
          'ro.build.version.incremental': '13003188', 'ro.build.version.security_patch': '2025-03-05',
          'ro.build.type': 'user', 'ro.build.tags': 'release-keys',
          'ro.debuggable': '0', 'ro.secure': '1',
-         'ro.boot.verifiedbootstate': 'green', 'ro.boot.vbmeta.device_state': 'locked',
-         'ro.boot.flash.locked': '1', 'ro.serialno': sn, 'ro.boot.serialno': sn,
+         'ro.boot.verifiedbootstate': '0', 'ro.boot.vbmeta.device_state': 'locked',
+         'ro.boot.flash.locked': '1', 'ro.boot.veritymode': 'enforcing',
+         'ro.warranty_bit': '0', 'ro.boot.warranty_bit': '0', 'ro.vendor.warranty_bit': '0',
+         'ro.hardware': 'husky', 'ro.boot.hardware': 'husky',
+         'ro.product.board': 'husky', 'ro.board.platform': 'zuma',
+         'ro.soc.manufacturer': 'Google', 'ro.soc.model': 'Tensor G3',
+         'ro.build.id': 'BP1A.250305.019', 'ro.build.product': 'husky',
+         'ro.build.flavor': 'husky-user',
+         'ro.build.description': 'husky-user 15 BP1A.250305.019 13003188 release-keys',
+         'ro.product.first_api_level': '33', 'ro.build.version.base_os': _FP,
+         'ro.serialno': sn, 'ro.boot.serialno': sn,
          'ro.boot.qemu': '0', 'ro.kernel.qemu': '0'}
     for p in _PARTS:
         for k, v in (('model', 'Pixel 8 Pro'), ('brand', 'google'), ('name', 'husky'),
                      ('device', 'husky'), ('manufacturer', 'Google')):
             d[f'ro.product.{p}.{k}'] = v
         d[f'ro.{p}.build.fingerprint'] = _FP
+        d[f'ro.{p}.build.version.incremental'] = '13003188'
     return d
 
 
@@ -153,6 +167,7 @@ def spoof_of(n):
         d.update(json.loads(spoof_file(n).read_text()))
     except Exception:
         pass
+    d['ro.boot.verifiedbootstate'] = '0'   # spoofs saved by older versions carried 'green'; apps check the numeric 0
     return d
 
 
@@ -181,21 +196,75 @@ def ensure_resetprop(serial, log):
     return True
 
 
+def ensure_playstore(serial, log):
+    """Google-signed Play Store (com.android.vending): banking images lack it, but apps must be tagged as
+    installed from the official store, and that tag needs the package to exist."""
+    try:
+        if adb(serial, 'shell', 'pm path com.android.vending').strip():
+            return True
+        gdir = ROOT / 'gapps'
+        apk = gdir / 'Phonesky.apk'
+        if not apk.exists():
+            zipf = gdir / 'mtg_x86_64.zip'
+            if not zipf.exists():
+                log('Banking mode: downloading the Play Store package once (about 190 MB) ...')
+                gdir.mkdir(parents=True, exist_ok=True)
+                urllib.request.urlretrieve(MTG_URL, zipf)
+            log('Banking mode: extracting the Play Store app ...')
+            with zipfile.ZipFile(zipf) as z:
+                cand = [i for i in z.namelist()
+                        if i.lower().endswith('.apk') and ('phonesky' in i.lower() or 'vending' in i.lower())]
+                if not cand:
+                    log('Banking mode: no Play Store APK inside the package - skipping install-source tagging')
+                    return False
+                with z.open(cand[0]) as src, open(apk, 'wb') as dst:
+                    shutil.copyfileobj(src, dst)
+        log('Banking mode: installing Play Store (the official-store install-source check needs it) ...')
+        adb(serial, 'push', str(apk), '/data/local/tmp/Phonesky.apk', timeout=900)
+        out = (adb(serial, 'shell', "pm install -r '/data/local/tmp/Phonesky.apk'", timeout=900) or '').strip()
+        adb(serial, 'shell', "rm -f '/data/local/tmp/Phonesky.apk'")
+        if 'Success' in out:
+            return True
+        log(f'Banking mode: Play Store install failed ({out or "no output"}) - install-source tagging may fail')
+        return False
+    except Exception as e:
+        log(f'Banking mode: Play Store setup failed ({e}) - install-source tagging may fail')
+        return False
+
+
 def apply_spoof(serial, n, log):
     log(f'[{n}] banking mode: root + device spoof ...')
     adb(serial, 'root', timeout=60)
     time.sleep(1)
     adb(serial, 'wait-for-device', timeout=60)
     if 'uid=0' not in adb(serial, 'shell', 'id'):
-        log(f'[{n}] root not possible on this image - banking spoof skipped. Create a new emulator with '
-            '"Banking apps" checked (it uses the rootable Google APIs image instead of the Play Store one).')
+        log(f'[{n}] adb root not available - banking spoof skipped this boot. Restart the emulator once; if it keeps '
+            'happening, create a new emulator with "Banking apps" checked (rootable Google APIs image).')
         return False
     if not ensure_resetprop(serial, log):
         return False
-    for k, v in spoof_of(n).items():
-        adb(serial, 'shell', RP, k, v)
+    props = spoof_of(n)
+    for k, v in props.items():
+        adb(serial, 'shell', f"{RP} '{k}' '{v}'")   # value quoted: unquoted 'Pixel 8 Pro' split into 3 args, so the model never got set
+    keys = [m.group(1) for m in re.finditer(r'^\[([^\]]+)\]:', adb(serial, 'shell', 'getprop'), re.M)]
+    dels = [k for k in keys if _HIDERE.search(k) and k not in props]
+    if dels:
+        log(f'[{n}] hiding {len(dels)} emulator-marker prop(s) ...')
+        adb(serial, 'shell', '; '.join(f"{RP} --delete '{k}'" for k in dels), timeout=180)
+    for svc in ('qemud', 'goldfish-setup', 'goldfish-logcat', 'qemu-props'):
+        adb(serial, 'shell', f'stop {svc} 2>/dev/null; true')
+    time.sleep(1)
+    adb(serial, 'shell', '; '.join(f"{RP} --delete 'init.svc.{x}'" for x in
+                                   ('qemud', 'goldfish-setup', 'goldfish-logcat', 'qemu-props')), timeout=60)
+    adb(serial, 'shell', 'settings put global auto_time 1; settings put global auto_time_zone 1')   # clock: network time
+    adb(serial, 'shell', 'settings put secure mock_location 0')
+    pkgs = [l.split(':', 1)[-1].strip() for l in adb(serial, 'shell', 'pm list packages -3').splitlines() if ':' in l]
+    if pkgs:
+        adb(serial, 'shell', '; '.join(f"appops set --user 0 '{p}' MOCK_LOCATION deny" for p in pkgs), timeout=180)
     adb(serial, 'shell', 'setenforce', '1')
-    log(f'[{n}] device identity: Pixel 8 Pro, build BP1A.250305.019, SELinux enforcing, qemu markers hidden')
+    tail = 'Play Store present for official-store install tagging' if ensure_playstore(serial, log) else 'Play Store unavailable'
+    log(f'[{n}] identity: Pixel 8 Pro (BP1A.250305.019), qemu/goldfish markers hidden, mock location off, '
+        f'network time on, {tail}')
     return True
 
 
@@ -203,6 +272,12 @@ def persist_spoof(serial, n, log):
     """Make the spoof survive reboots by writing it into build.prop (needs -writable-system)."""
     v = read_cfg(n).get('oae.verity')
     if v == '1':
+        if read_cfg(n).get('oae.usbrc') != '1':   # emulators persisted before this update
+            adb(serial, 'root', timeout=60)
+            time.sleep(1)
+            adb(serial, 'remount', timeout=300)
+            _remove_adbd_stop_rules(serial, log, n)
+            write_cfg(n, {'oae.usbrc': '1'})
         return True
     if v != 'pending':
         adb(serial, 'root', timeout=60)
@@ -222,17 +297,41 @@ def persist_spoof(serial, n, log):
         for k, val in props.items():
             rk = re.escape(k)
             adb(serial, 'shell', f"sed -i '/^{rk}=/d' {part}/build.prop 2>/dev/null; echo '{k}={val}' >> {part}/build.prop", timeout=120)
-    write_cfg(n, {'oae.verity': '1'})
+    _remove_adbd_stop_rules(serial, log, n)
+    write_cfg(n, {'oae.verity': '1', 'oae.usbrc': '1'})
     log(f'[{n}] spoof written to build.prop - it survives reboots now')
     return True
+
+
+def _remove_adbd_stop_rules(serial, log, n):
+    """Apps must see USB debugging OFF, but the launcher still needs adb. Remove the init rules that stop
+    adbd, so the framework's 'debugging disabled' state no longer kills the daemon on this emulator."""
+    out = adb(serial, 'shell', "grep -rl 'stop adbd' /system/etc/init/ /vendor/etc/init/ 2>/dev/null", timeout=120).strip()
+    if out:
+        files = ' '.join(out.splitlines())
+        adb(serial, 'shell', f"sed -i '/stop adbd/d' {files}", timeout=120)
+        log(f'[{n}] init rc: removed adbd stop rules from {len(out.splitlines())} file(s) - adb stays usable while apps see debugging off')
+
+
+def lock_down(serial, n, log):
+    log(f'[{n}] banking lock: hiding developer/debug switches from apps ...')
+    adb(serial, 'shell', 'settings put global development_settings_enabled 0')
+    adb(serial, 'shell', 'settings put global adb_enabled 0')
+    time.sleep(2)
+    adb(serial, 'shell', 'setprop sys.usb.config adb')   # revive adbd for this boot; later boots stay up via the removed rc rules
+    time.sleep(2)
+    alive = 'device' in run([ADB, '-s', serial, 'get-state'], 10).stdout.decode(errors='replace')
+    log(f'[{n}] strict lock ON - apps see Developer options and USB debugging OFF'
+        + ('; ADB stays usable for the launcher' if alive else
+           '; ADB down this boot - restart the emulator once (from the next boot it stays manageable)'))
 
 
 def banking_reapply(serial, n):
     def log(m):
         bus.log.emit(m)
     try:
-        if apply_spoof(serial, n, log):
-            persist_spoof(serial, n, log)
+        if apply_spoof(serial, n, log) and persist_spoof(serial, n, log):
+            lock_down(serial, n, log)
     except Exception as e:
         log(f'[{n}] banking mode error: {e}')
 
@@ -709,18 +808,54 @@ class Win(QMainWindow):
         if not (s and files):
             return
         def job():
+            nm = (adb(s, 'emu', 'avd', 'name').splitlines() or [''])[0].strip()
+            bank = bool(nm) and read_cfg(nm).get('oae.banking') == '1'
+            if bank:   # adb root so pm can tag the official-store install source
+                adb(s, 'root', timeout=60)
+                time.sleep(1)
+                if not ensure_playstore(s, bus.log.emit):
+                    bus.log.emit('Play Store package unavailable - the install-source check may still fail in banking apps')
             for f in map(Path, files):
                 bus.log.emit(f'Installing {f.name} ...')
+                out = ''
                 if f.suffix.lower() == '.apk':
-                    args = ['install', '-r', str(f)]
+                    if bank:
+                        remote = '/data/local/tmp/' + f.name
+                        adb(s, 'push', str(f), remote, timeout=900)
+                        out = (adb(s, 'shell', f"pm install -r --installer com.android.vending '{remote}'", timeout=900) or '').strip()
+                        if 'Success' not in out:
+                            out = (adb(s, 'shell', f"pm install -r '{remote}'", timeout=900) or '').strip()
+                        adb(s, 'shell', f"rm -f '{remote}'")
+                    else:
+                        out = (adb(s, 'install', '-r', str(f), timeout=900) or '').strip()
                 elif f.suffix.lower() in ('.apks', '.xapk', '.apkm'):
                     d = tempfile.mkdtemp()
                     zipfile.ZipFile(f).extractall(d)
-                    args = ['install-multiple', '-r', *map(str, sorted(Path(d).rglob('*.apk')))]
+                    apks = sorted(Path(d).rglob('*.apk'))
+                    if bank:
+                        pushed = []
+                        for i, p in enumerate(apks):
+                            rp = f'/data/local/tmp/oae_split_{i}.apk'
+                            adb(s, 'push', str(p), rp, timeout=900)
+                            pushed.append(rp)
+                        sess = (adb(s, 'shell', 'pm install-create -r --installer com.android.vending') or '').strip()
+                        if 'Success' not in sess:
+                            sess = (adb(s, 'shell', 'pm install-create -r') or '').strip()
+                        m = re.search(r'\[(\d+)\]', sess)
+                        if m and 'Success' in sess:
+                            for i, rp in enumerate(pushed):
+                                adb(s, 'shell', f'pm install-write {m.group(1)} split_{i} {rp}', timeout=600)
+                            out = (adb(s, 'shell', f'pm install-commit {m.group(1)}', timeout=900) or '').strip()
+                        else:
+                            out = 'install-create failed: ' + sess
+                        for rp in pushed:
+                            adb(s, 'shell', f"rm -f '{rp}'")
+                        shutil.rmtree(d, ignore_errors=True)
+                    else:
+                        out = (adb(s, 'install-multiple', '-r', *map(str, apks), timeout=900) or '').strip()
                 else:
                     bus.log.emit(f'Skipped {f.name}: not an Android package')
                     continue
-                out = (adb(s, *args, timeout=900) or '').strip()
                 if 'NO_MATCHING_ABIS' in out:
                     bus.log.emit(f'{f.name}: FAILED - {out}\n'
                                  'This APK is ARM-only (most banking apps are). This emulator runs x86_64 Android, so ARM apps cannot run here. '
@@ -729,6 +864,9 @@ class Win(QMainWindow):
                     bus.log.emit(f'{f.name}: FAILED - {out or "adb returned nothing"}\n'
                                  'If the app installs but refuses to OPEN, create a new emulator with "Banking apps" checked - '
                                  'that one hides the emulator from apps like banks.')
+                elif bank:
+                    bus.log.emit(f'{f.name}: {out or "done"} (banking mode - install source tagged as Google Play; if the app '
+                                 'was installed here before, uninstall it once and install again so the new tag applies)')
                 else:
                     bus.log.emit(out or 'done')
         bg(job)

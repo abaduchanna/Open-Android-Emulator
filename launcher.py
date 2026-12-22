@@ -105,7 +105,7 @@ def _install_auto_tooltips_qt():
             pass
 
 
-_install_auto_tooltips_qt()
+# (old label-only tooltips replaced by ui_tooltips_qt below)
 # --- END AUTO-TOOLTIP injection ---
 
 class MEM(ctypes.Structure):
@@ -1001,6 +1001,11 @@ class Win(QMainWindow):
 
 
 app = QApplication(sys.argv)
+try:
+    import ui_tooltips_qt
+    ui_tooltips_qt.install(app)
+except Exception:
+    pass  # tooltips are cosmetic
 app.setStyleSheet(QSS)
 w = Win()
 bus.refresh.connect(w.rebuild)
